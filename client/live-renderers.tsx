@@ -10,6 +10,7 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { buildThemeTokens } from "./components/theme-tokens";
 import { buildUnifiedDiffText } from "./components/diff-text";
+import { isAndroid, useThrottledValue } from "./components/android-compat";
 import { ToolCallout } from "./components/tool-callouts";
 import { ReasoningTrace } from "./components/reasoning-trace";
 import { TaskList } from "./components/task-list";
@@ -477,7 +478,7 @@ export function LiveToolCallRenderer({
     const computedEditDiff: string | undefined =
       (rawName === "edit" || detailType === "edit") &&
       (editOld !== undefined || editNew !== undefined)
-        ? buildUnifiedDiffText(editOld ?? "", editNew ?? "") || undefined
+        ? buildUnifiedDiffText(editOld ?? "", editNew ?? "", isAndroid ? 80_000 : undefined) || undefined
         : undefined;
     const providerDiff: string | undefined =
       (typeof detail.unifiedDiff === "string" ? detail.unifiedDiff : undefined) ||
@@ -830,9 +831,10 @@ export function LiveReasoningRenderer({
     data.text || "",
     data.phase === "streaming" ? "streaming" : "complete",
   );
+  const throttledRevealed = useThrottledValue(revealed, data.phase === "streaming", 140);
 
   const reasoningData: ReasoningTraceData = useMemo(() => {
-    const rawText = revealed;
+    const rawText = throttledRevealed;
     // Split into paragraphs or steps if separated. Codex sends its summary
     // headings back to back with no blank line (`**A****B**`), then once more
     // as the finished summary, one per line (`**A**\n**B**`). A closing and an
@@ -897,7 +899,7 @@ export function LiveReasoningRenderer({
               },
             ],
     };
-  }, [data, revealed, endedAt, startedAt]);
+  }, [data, throttledRevealed, endedAt, startedAt]);
 
   if (runClosed) {
     return (
@@ -1045,6 +1047,7 @@ export function LiveAssistantRenderer({
             variant={preferences.markdownVariant}
             marks={preferences.highlightMarks}
             nativeProse
+            streaming={item.data.phase === "streaming"}
           />
         </RevealPathContext.Provider>
       )}

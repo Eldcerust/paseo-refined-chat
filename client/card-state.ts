@@ -12,6 +12,7 @@ interface CardState {
 }
 
 const saved = new Map<string, CardState>();
+const MAX_SAVED_CARDS = 500;
 const pendingReveals = new Set<string>();
 const revealListeners = new Map<string, Set<() => void>>();
 
@@ -42,5 +43,10 @@ export function savedCardState(key: string | undefined): CardState | undefined {
 }
 
 export function saveCardState(key: string | undefined, state: CardState): void {
-  if (key) saved.set(key, state);
+  if (!key) return;
+  saved.set(key, state);
+  if (saved.size > MAX_SAVED_CARDS) {
+    const oldest = saved.keys().next().value;
+    if (oldest !== undefined) saved.delete(oldest);
+  }
 }

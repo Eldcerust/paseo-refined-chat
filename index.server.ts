@@ -16,6 +16,7 @@ import { type HighlightLine, type HighlightToken, highlightRpc } from "./shared/
 import { MAX_IMAGE_BYTES, imageRpc } from "./shared/image-rpc";
 import { preferencesSettings } from "./shared/preferences-settings";
 import { questionSettings } from "./shared/question-settings";
+import { goFastHighlight, goLocateText, goThumbnailImage, stopGoWorker } from "./server/go-worker";
 
 /**
  * Image types worth inlining, and the mime each one needs in its data URI.
@@ -331,13 +332,42 @@ function toLines(tokenLines: readonly (readonly ShikiToken[])[]): HighlightLine[
       // An empty run carries no glyphs, and dropping it keeps the wire small.
       if (token.content === "") continue;
       const style = token.fontStyle ?? 0;
-      const out: HighlightToken = { text: token.content, color: token.color ?? null };
-      if ((style & FONT_STYLE_BOLD) !== 0) out.bold = true;
-      if ((style & FONT_STYLE_ITALIC) !== 0) out.italic = true;
+      const color = token.color ?? null;
+      const bold = (style & FONT_STYLE_BOLD) !== 0;
+      const italic = (style & FONT_STYLE_ITALIC) !== 0;
+      const prev = line[line.length - 1];
+      // Merge adjacent runs with the same style on the daemon so mobile clients
+      // parse fewer JSON objects and mount fewer nested <Text> spans.
+      if (
+        prev &&
+        prev.color === color &&
+        Boolean(prev.bold) === bold &&
+        Boolean(prev.italic) === italic
+      ) {
+        prev.text += token.content;
+        continue;
+      }
+      const out: HighlightToken = { text: token.content, color };
+      if (bold) out.bold = true;
+      if (italic) out.italic = true;
       line.push(out);
     }
     return line;
   });
+}
+
+function sliceLines(code: string, maxLines?: number): string {
+  if (!maxLines || maxLines <= 0) return code;
+  let seen = 0;
+  let at = 0;
+  while (at < code.length) {
+    const nl = code.indexOf("\n", at);
+    if (nl === -1) return code;
+    seen += 1;
+    if (seen >= maxLines) return code.slice(0, nl);
+    at = nl + 1;
+  }
+  return code;
 }
 
 /**
@@ -508,6 +538,9 @@ export default function contribute(server: PluginServerContext) {
     // Before any lookup: `stat` on a network path contacts that host.
     if (isNetworkPath(target)) return { line: null };
     try {
+      const goResult = await goLocateText(target, needle, MAX_LOCATE_BYTES);
+      if (goResult !== null) return goResult;
+
       const entry = await stat(target);
       if (!entry.isFile() || entry.size > MAX_LOCATE_BYTES) return { line: null };
 
@@ -537,6 +570,9 @@ export default function contribute(server: PluginServerContext) {
     const kind = requested.slice(requested.lastIndexOf(".") + 1).toLowerCase();
     const mime = IMAGE_MIMES[kind];
     if (!mime) return { ...empty, error: `Not an image: .${kind}` };
+    if (kind === "svg" && input.allowSvg === false) {
+      return { ...empty, mime, error: "SVG preview is not supported on native mobile" };
+    }
 
     const target = isAbsolute(requested) ? requested : resolve(input.cwd, requested);
     // Before any lookup: `stat` on a network path contacts that host.
@@ -545,6 +581,25 @@ export default function contribute(server: PluginServerContext) {
     try {
       const entry = await stat(target);
       if (!entry.isFile()) return { ...empty, error: "Not a file" };
+
+      // Downscale raster images natively in Go for mobile clients so Android
+      // never decodes 3 MB / 4K bitmaps into RAM for small chat thumbnails.
+      if (
+        input.maxDimension &&
+        (kind === "png" || kind === "jpg" || kind === "jpeg" || kind === "gif")
+      ) {
+        const thumb = await goThumbnailImage(target, input.maxDimension, MAX_IMAGE_BYTES);
+        if (thumb) {
+          return {
+            dataUri: thumb.dataUri,
+            mime: thumb.mime,
+            width: thumb.width,
+            height: thumb.height,
+            bytes: thumb.bytes,
+            error: null,
+          };
+        }
+      }
 
       handle = await open(target, "r");
       const headerBuffer = Buffer.alloc(Math.min(4096, entry.size));
@@ -580,15 +635,53 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(highlightRpc, async (input) => {
     const theme = input.dark ? DARK_THEME : LIGHT_THEME;
+    const code = sliceLines(input.code, input.maxLines);
+    const diffBodyCode =
+      input.diffBodyCode !== undefined ? sliceLines(input.diffBodyCode, input.maxLines) : undefined;
+
+    // Fast path: offload lexical highlighting to the native Go worker (off Node's
+    // event loop, with pre-consolidated spans) when requested by mobile clients.
+    if (input.fast) {
+      const hint = input.language ?? fileHighlightLanguage(input.filename) ?? "plaintext";
+      const fastLines = await goFastHighlight(code, hint, input.dark, input.maxLines ?? 0);
+      if (fastLines) {
+        let fastDiffLines: HighlightLine[] | undefined;
+        if (diffBodyCode !== undefined) {
+          const diffHint =
+            (input.language && input.language !== "diff" ? input.language : undefined) ??
+            fileHighlightLanguage(input.filename) ??
+            "plaintext";
+          const res = await goFastHighlight(diffBodyCode, diffHint, input.dark, input.maxLines ?? 0);
+          if (res) fastDiffLines = res.lines;
+        }
+        return {
+          lines: fastLines.lines,
+          ...(fastDiffLines !== undefined ? { diffLines: fastDiffLines } : {}),
+          language: hint === "plaintext" ? null : hint,
+          theme,
+        };
+      }
+    }
+
     try {
       const { highlighter, loaded } = await getEngine();
       const language = resolveLanguage(loaded, input.language, input.filename);
-      const lines = tokenize(highlighter, input.code, language, input.dark, theme);
+      const lines = tokenize(highlighter, code, language, input.dark, theme);
 
       let diffLines: HighlightLine[] | undefined;
-      if (input.diffBodyCode !== undefined) {
-        const diffLanguage = resolveLanguage(loaded, input.language === "diff" ? undefined : input.language, input.filename);
-        diffLines = tokenize(highlighter, input.diffBodyCode, diffLanguage === "diff" ? null : diffLanguage, input.dark, theme);
+      if (diffBodyCode !== undefined) {
+        const diffLanguage = resolveLanguage(
+          loaded,
+          input.language === "diff" ? undefined : input.language,
+          input.filename,
+        );
+        diffLines = tokenize(
+          highlighter,
+          diffBodyCode,
+          diffLanguage === "diff" ? null : diffLanguage,
+          input.dark,
+          theme,
+        );
       }
 
       return {
@@ -601,15 +694,16 @@ export default function contribute(server: PluginServerContext) {
       // A grammar fault must not kill the daemon, and the client still needs
       // its text, so any failure degrades to the unhighlighted rendering.
       return {
-        lines: plainLines(input.code),
-        ...(input.diffBodyCode !== undefined ? { diffLines: plainLines(input.diffBodyCode) } : {}),
+        lines: plainLines(code),
+        ...(diffBodyCode !== undefined ? { diffLines: plainLines(diffBodyCode) } : {}),
         language: null,
         theme,
       };
     }
   });
 
-  // The highlighter and the cache sit at module scope on purpose, shared by
-  // every contribution, so a single teardown must not dispose them.
-  return () => {};
+  // Clean up the native Go helper process when the plugin stops or reloads.
+  return () => {
+    stopGoWorker();
+  };
 }

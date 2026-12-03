@@ -82,6 +82,23 @@ export function displayPath(path: string, cwd: string | null | undefined): strin
   return same && /[\\/]/.test(path[base.length] ?? "") ? path.slice(base.length + 1) : path;
 }
 
+const NON_SLUG_UNICODE_RE =
+  /[\u00a0-\u00bf\u2000-\u2bff\u3000-\u303f\ud800-\udfff\ufe00-\ufe0f\uff00-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;
+
+function keepSlugChar(ch: string): boolean {
+  if (ch === "_" || ch === "-" || /\s/.test(ch)) return true;
+  const code = ch.charCodeAt(0);
+  if (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122)
+  ) {
+    return true;
+  }
+  if (code < 0x00c0) return false;
+  return ch.toLowerCase() !== ch.toUpperCase() || !NON_SLUG_UNICODE_RE.test(ch);
+}
+
 /**
  * The anchor each heading gets, as GitHub makes it: lower case, anything but
  * letters, digits, spaces, hyphens and underscores dropped, spaces turned into
@@ -90,11 +107,11 @@ export function displayPath(path: string, cwd: string | null | undefined): strin
 export function headingSlugs(titles: string[]): string[] {
   const seen = new Map<string, number>();
   return titles.map((title) => {
-    const base = title
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-      .trim()
-      .replace(/\s/g, "-");
+    let cleaned = "";
+    for (const ch of title.toLowerCase()) {
+      if (keepSlugChar(ch)) cleaned += ch;
+    }
+    const base = cleaned.trim().replace(/\s/g, "-");
     const count = seen.get(base) ?? 0;
     seen.set(base, count + 1);
     return count === 0 ? base : `${base}-${count}`;

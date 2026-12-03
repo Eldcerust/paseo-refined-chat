@@ -145,6 +145,15 @@ export function isCardHidden(id: string): boolean {
   return hidden.has(id);
 }
 
+const MAX_REPORTED_ENTRIES = 1000;
+const MAX_VIEW_CACHE_ENTRIES = 1000;
+
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
 /**
  * Lets the bar of a closed run know how a hidden card is doing. The transformers
  * see every update of an item, hidden or not, and call this from there.
@@ -152,6 +161,10 @@ export function isCardHidden(id: string): boolean {
 export function noteCardStatus(id: string, status: CardStatus): void {
   if (reported.get(id) === status) return;
   reported.set(id, status);
+  if (reported.size > MAX_REPORTED_ENTRIES) {
+    const oldest = reported.keys().next().value;
+    if (oldest !== undefined) reported.delete(oldest);
+  }
   // A transformer runs while the host projects, not in a handler: leave the
   // store's listeners for after it.
   queueMicrotask(publish);
@@ -299,10 +312,11 @@ const orderedCache = new Map<string, Order>();
 /** The runs of an agent, worked out once per version of the store. */
 function orderOf(agentId: string): Order {
   if (orderedAt !== version) {
-    if (performance.now() - orderedTime >= ORDER_EVERY) {
+    const now = nowMs();
+    if (now - orderedTime >= ORDER_EVERY) {
       orderedCache.clear();
       orderedAt = version;
-      orderedTime = performance.now();
+      orderedTime = now;
     } else if (!orderedLater) {
       // Served as it was; the bars hear again once the order is worked out.
       orderedLater = setTimeout(() => {
@@ -491,6 +505,10 @@ function viewOf(agentId: string, key: string): RunView | null {
   const known = views.get(id);
   if (known && known.sig === sig) return known.view;
   views.set(id, { sig, view: next });
+  if (views.size > MAX_VIEW_CACHE_ENTRIES) {
+    const oldest = views.keys().next().value;
+    if (oldest !== undefined) views.delete(oldest);
+  }
   return next;
 }
 

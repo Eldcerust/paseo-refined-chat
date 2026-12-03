@@ -88,10 +88,20 @@ export function ReplyImage({ file, caption, tokens }: ReplyImageProps) {
   if (file.dataUri === null) {
     return <Text style={styles.note}>{file.error ?? "The image could not be read."}</Text>;
   }
+  if (Platform.OS !== "web" && /^data:image\/svg\+xml/i.test(file.dataUri)) {
+    return <Text style={styles.note}>SVG preview is not supported on native mobile.</Text>;
+  }
 
   const uri = file.dataUri;
-  const ratio = file.width && file.height ? file.width / file.height : null;
-  const height = file.height ? Math.min(THUMB_HEIGHT, file.height) : THUMB_HEIGHT;
+  const validSize =
+    typeof file.width === "number" &&
+    typeof file.height === "number" &&
+    Number.isFinite(file.width) &&
+    Number.isFinite(file.height) &&
+    file.width > 0 &&
+    file.height > 0;
+  const ratio = validSize ? Math.min(10, Math.max(0.1, file.width! / file.height!)) : null;
+  const height = validSize ? Math.min(THUMB_HEIGHT, file.height!) : THUMB_HEIGHT;
   const size: ViewStyle = ratio
     ? { height, aspectRatio: ratio }
     : { height, width: UNKNOWN_WIDTH };
@@ -111,7 +121,12 @@ export function ReplyImage({ file, caption, tokens }: ReplyImageProps) {
         onHoverOut={() => setHovered(false)}
         style={[styles.thumb, size, ZOOM_CURSOR]}
       >
-        <Image source={{ uri }} style={styles.image} resizeMode="cover" />
+        <Image
+          source={{ uri }}
+          style={styles.image}
+          resizeMode="cover"
+          resizeMethod={Platform.OS === "android" ? "resize" : "auto"}
+        />
         {hovered ? (
           <View style={styles.overlay} pointerEvents="none">
             <Text style={styles.overlayTitle} numberOfLines={1}>
@@ -121,15 +136,17 @@ export function ReplyImage({ file, caption, tokens }: ReplyImageProps) {
           </View>
         ) : null}
       </Pressable>
-      <ImageViewer
-        visible={enlarged}
-        uri={uri}
-        label={caption}
-        details={details || undefined}
-        width={file.width}
-        height={file.height}
-        onClose={() => setEnlarged(false)}
-      />
+      {enlarged ? (
+        <ImageViewer
+          visible={enlarged}
+          uri={uri}
+          label={caption}
+          details={details || undefined}
+          width={file.width}
+          height={file.height}
+          onClose={() => setEnlarged(false)}
+        />
+      ) : null}
     </>
   );
 }

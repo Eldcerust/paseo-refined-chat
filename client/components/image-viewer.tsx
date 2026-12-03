@@ -137,8 +137,12 @@ export function ImageViewer({
         }
       : { width: "100%", height: "100%" };
 
+  // Do not mount native Modal + duplicate Image views inside every chat row
+  // while the viewer is closed; on Android this duplicates bitmap decoding.
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop} {...wheelProps}>
         <Pressable
           accessibilityLabel="Close the full size image"

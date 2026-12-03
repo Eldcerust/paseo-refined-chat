@@ -35,6 +35,10 @@ export const highlightRpc = defineRpc({
     filename: z.string().optional(),
     dark: z.boolean(),
     diffBodyCode: z.string().optional(),
+    /** Optional line cap so folded or mobile views only tokenize what will be drawn. */
+    maxLines: z.number().int().positive().optional(),
+    /** Optional fast off-loop Go lexical tokenizer mode for mobile / large streams. */
+    fast: z.boolean().optional(),
   }),
   output: z.object({
     /** One entry per code line, in order; each line is its tokens in order. */

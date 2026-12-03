@@ -11,6 +11,7 @@ import { ProviderLogo } from "./provider-logo";
 import { SyntaxHighlightBlock } from "./syntax-highlight";
 import { formatDuration } from "./duration";
 import { selectableSurface } from "./selection";
+import { selectableWithLineLimit } from "./android-compat";
 import { selectionSurface } from "./selection-actions";
 import type {
   PaseoToolKind,
@@ -116,7 +117,7 @@ export function PaseoToolCallout({
           {data.createAgent && <ProviderLogo provider={data.createAgent.provider} size={14} />}
           {data.models && <ProviderLogo provider={data.models.provider} size={14} />}
           {data.activity && <ProviderLogo provider={data.activity.provider} size={14} />}
-          <Text selectable style={styles.titleText} numberOfLines={1}>
+          <Text selectable={selectableWithLineLimit} style={styles.titleText} numberOfLines={1}>
             {data.createAgent?.title ||
               (data.models && `Models for ${data.models.provider}`) ||
               (data.activity && `Activity for ${data.activity.agentId}`) ||

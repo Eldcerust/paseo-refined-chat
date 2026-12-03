@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { highlightRpc, type HighlightLine, type HighlightToken } from "../shared/highlight-rpc";
 
@@ -10,6 +11,12 @@ export interface HighlightRequest {
   filename?: string;
   dark: boolean;
   diffBodyCode?: string;
+  /** Optional line cap sent to daemon so folded/mobile blocks do not fetch thousands of hidden lines. */
+  maxLines?: number;
+  /** Optional fast Go lexical tokenizer mode on daemon for Android. */
+  fast?: boolean;
+  /** Skip RPC completely (e.g. while streaming or rendering Android plain fallback). */
+  skip?: boolean;
 }
 
 export interface HighlightResponse {
@@ -40,10 +47,12 @@ const EMPTY_RESPONSE: HighlightResponse = makeResponse(null, null);
  * transcript share one answer, and a remount reads it back without a flash of
  * unhighlighted text.
  */
-const CACHE_LIMIT = 200;
+const CACHE_LIMIT = Platform.OS === "android" ? 40 : 200;
+const ANDROID_MAX_CACHE_CHARS = 160_000;
 
 /** A null entry marks a key the daemon could not answer, so it is not retried. */
-const cache = new Map<string, HighlightResponse | null>();
+const cache = new Map<string, { response: HighlightResponse | null; chars: number }>();
+let totalCachedChars = 0;
 const inFlight = new Map<string, Promise<void>>();
 
 /**
@@ -79,17 +88,47 @@ function cacheKey(request: HighlightRequest): string {
     request.dark ? "dark" : "light",
     request.language ?? "",
     request.filename ?? "",
+    request.maxLines ? String(request.maxLines) : "",
+    request.fast ? "fast" : "",
     fnv1a(request.code),
     request.diffBodyCode ? fnv1a(request.diffBodyCode) : "",
   ].join("\u0000");
 }
 
+function responseChars(response: HighlightResponse | null): number {
+  if (!response) return 0;
+  let total = 0;
+  const count = (lines: HighlightLine[] | null) => {
+    if (!lines) return;
+    for (const line of lines) {
+      for (const token of line) total += token.text.length + 16;
+    }
+  };
+  count(response.lines);
+  count(response.diffLines);
+  return total;
+}
+
 function remember(key: string, response: HighlightResponse | null): void {
-  cache.set(key, response);
+  const prev = cache.get(key);
+  if (prev) {
+    totalCachedChars -= prev.chars;
+    cache.delete(key);
+  }
+  const chars = responseChars(response);
+  // Do not retain huge token arrays in mobile Hermes heap.
+  if (Platform.OS === "android" && chars > ANDROID_MAX_CACHE_CHARS / 2) return;
+  cache.set(key, { response, chars });
+  totalCachedChars += chars;
   // Insertion order is the eviction order, so the oldest key is the first one.
-  while (cache.size > CACHE_LIMIT) {
+  while (
+    cache.size > CACHE_LIMIT ||
+    (Platform.OS === "android" && totalCachedChars > ANDROID_MAX_CACHE_CHARS && cache.size > 1)
+  ) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
+    const removed = cache.get(oldest);
+    if (removed) totalCachedChars -= removed.chars;
     cache.delete(oldest);
   }
 }
@@ -157,6 +196,8 @@ type HighlightCall = (input: {
   filename?: string;
   dark: boolean;
   diffBodyCode?: string;
+  maxLines?: number;
+  fast?: boolean;
 }) => Promise<unknown>;
 
 /**
@@ -173,6 +214,8 @@ function fetchLines(key: string, call: HighlightCall, request: HighlightRequest)
     filename: request.filename,
     dark: request.dark,
     diffBodyCode: request.diffBodyCode ? request.diffBodyCode : undefined,
+    maxLines: request.maxLines,
+    fast: request.fast,
   })
     .then((answer) => {
       remember(key, readResponse(answer, isPlainHint(request.language)));
@@ -195,23 +238,23 @@ function fetchLines(key: string, call: HighlightCall, request: HighlightRequest)
  */
 export function useHighlightedLines(request: HighlightRequest): HighlightResponse {
   const call: HighlightCall = useRpc(highlightRpc);
-  const { code, language, filename, dark, diffBodyCode } = request;
-  const key = code.length > 0 ? cacheKey(request) : null;
+  const { code, language, filename, dark, diffBodyCode, maxLines, fast, skip } = request;
+  const key = !skip && code.length > 0 ? cacheKey(request) : null;
   // Reading the cache during render, not in an effect, is what removes the
   // unhighlighted frame on a block that was tokenised once already.
-  const cached = key !== null ? (cache.get(key) ?? null) : null;
+  const cached = key !== null ? (cache.get(key)?.response ?? null) : null;
   const [, bumpRevision] = useState(0);
 
   useEffect(() => {
     if (key === null || cache.has(key)) return;
     let mounted = true;
-    void fetchLines(key, call, { code, language, filename, dark, diffBodyCode }).then(() => {
+    void fetchLines(key, call, { code, language, filename, dark, diffBodyCode, maxLines, fast }).then(() => {
       if (mounted) bumpRevision((revision) => revision + 1);
     });
     return () => {
       mounted = false;
     };
-  }, [key, call, code, language, filename, dark, diffBodyCode]);
+  }, [key, call, code, language, filename, dark, diffBodyCode, maxLines, fast]);
 
   return cached ?? EMPTY_RESPONSE;
 }

@@ -56,12 +56,16 @@ function lcsOps(a: string[], b: string[]): Op[] {
   return ops;
 }
 
-export function buildUnifiedDiffText(oldText: string, newText: string): string {
+export function buildUnifiedDiffText(
+  oldText: string,
+  newText: string,
+  maxTableCells = MAX_TABLE_CELLS,
+): string {
   if (oldText === newText) return "";
   const a = splitLines(oldText);
   const b = splitLines(newText);
   const ops: Op[] =
-    a.length * b.length > MAX_TABLE_CELLS
+    a.length * b.length > maxTableCells
       ? [
           ...a.map((text) => ({ type: "del" as const, text })),
           ...b.map((text) => ({ type: "add" as const, text })),

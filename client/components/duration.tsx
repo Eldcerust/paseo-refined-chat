@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Text } from "react-native";
+import { Platform, Text } from "react-native";
 import type { StyleProp, TextStyle } from "react-native";
 
 /**
@@ -55,8 +55,11 @@ export function LiveElapsed({
     return () => clearInterval(handle);
   }, [active, startedAt]);
 
+  // On Android, updating text inside a selectable TextView every second can
+  // crash Android's native Editor/SpannableStringBuilder during layout.
+  const allowSelect = Platform.OS === "android" && active ? false : selectable;
   return (
-    <Text selectable={selectable} style={style}>
+    <Text selectable={allowSelect} style={style}>
       {formatDuration(visibleElapsedMs)}
     </Text>
   );

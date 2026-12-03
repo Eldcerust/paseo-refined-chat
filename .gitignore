@@ -5,3 +5,4 @@ dist/
 .showcase/tools/collect.cjs
 
 .paseo-delegation/
+server/worker/bin/

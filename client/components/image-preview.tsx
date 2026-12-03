@@ -147,15 +147,24 @@ export function ImagePreview({ path, file, tokens, onReveal, caption }: ImagePre
   // tall image inside empty sides, and a fixed height blows a 32 px icon up to
   // eight times its size. Height leads, width follows the ratio, and the
   // container clamps anything too wide.
-  const ratio = file?.width && file.height ? file.width / file.height : null;
+  const validSize =
+    typeof file?.width === "number" &&
+    typeof file?.height === "number" &&
+    Number.isFinite(file.width) &&
+    Number.isFinite(file.height) &&
+    file.width > 0 &&
+    file.height > 0;
+  const ratio = validSize ? Math.min(10, Math.max(0.1, file!.width! / file!.height!)) : null;
   const frame =
-    ratio !== null && file?.height
+    ratio !== null && validSize
       ? {
-          height: Math.min(MAX_HEIGHT, file.height),
+          height: Math.min(MAX_HEIGHT, file!.height!),
           aspectRatio: ratio,
           maxWidth: "100%" as const,
         }
       : styles.image;
+  const unsupportedNativeSvg =
+    Platform.OS !== "web" && Boolean(file?.dataUri && /^data:image\/svg\+xml/i.test(file.dataUri));
 
   return (
     // With no known size there is no width to hug, so the card spans the column.
@@ -173,7 +182,7 @@ export function ImagePreview({ path, file, tokens, onReveal, caption }: ImagePre
             </Text>
           </Pressable>
         ) : (
-          <Text selectable style={styles.plainPath} numberOfLines={1}>
+          <Text selectable={Platform.OS !== "android"} style={styles.plainPath} numberOfLines={1}>
             {caption ?? path}
           </Text>
         )}
@@ -200,8 +209,12 @@ export function ImagePreview({ path, file, tokens, onReveal, caption }: ImagePre
 
       {file === null ? (
         <Text style={styles.message}>Reading the file…</Text>
-      ) : file.dataUri === null ? (
-        <Text style={styles.message}>{file.error ?? "The image could not be read."}</Text>
+      ) : file.dataUri === null || unsupportedNativeSvg ? (
+        <Text style={styles.message}>
+          {unsupportedNativeSvg
+            ? "SVG preview is not supported on native mobile."
+            : (file.error ?? "The image could not be read.")}
+        </Text>
       ) : shown ? (
         <View style={styles.canvas}>
           <Pressable
@@ -214,13 +227,14 @@ export function ImagePreview({ path, file, tokens, onReveal, caption }: ImagePre
               source={{ uri: file.dataUri }}
               style={{ width: "100%", height: "100%" }}
               resizeMode="contain"
+              resizeMethod={Platform.OS === "android" ? "resize" : "auto"}
               accessibilityLabel={caption ?? path}
             />
           </Pressable>
         </View>
       ) : null}
 
-      {file?.dataUri ? (
+      {file?.dataUri && !unsupportedNativeSvg && enlarged ? (
         <ImageViewer
           visible={enlarged}
           uri={file.dataUri}

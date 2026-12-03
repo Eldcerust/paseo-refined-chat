@@ -14,6 +14,7 @@ import { selectionSurface } from "./selection-actions";
 import type { ExtendedThemeTokens } from "./theme-tokens";
 import type { ReasoningTraceData, ReasoningStep } from "../../shared/contracts";
 import { SyntaxHighlightBlock } from "./syntax-highlight";
+import { androidTextProps, isAndroid, selectableOnPlatform } from "./android-compat";
 import { LiveElapsed, formatDuration } from "./duration";
 import { formatMessageTime } from "./message-time";
 
@@ -92,6 +93,10 @@ export function ReasoningTrace({
   const railHeight = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const target = reachedIndex >= 0 ? (tickCentres[reachedIndex] ?? 0) : 0;
+    if (isAndroid) {
+      railHeight.setValue(target);
+      return;
+    }
     const animation = Animated.timing(railHeight, {
       toValue: target,
       duration: 420,
@@ -396,19 +401,19 @@ export function ReasoningTrace({
                     style={styles.stepHeader}
                   >
                     <View style={styles.stepTitleRow}>
-                      <Text selectable style={styles.stepTitle}>
+                      <Text selectable={selectableOnPlatform(isThinking)} {...androidTextProps} style={styles.stepTitle}>
                         {step.title ? `${step.number}. ${step.title}` : `Step ${step.number}`}
                       </Text>
                     </View>
                     {step.durationMs ? (
-                      <Text selectable style={styles.stepDuration}>
+                      <Text selectable={selectableOnPlatform(isThinking)} style={styles.stepDuration}>
                         {(step.durationMs / 1000).toFixed(1)}s
                       </Text>
                     ) : null}
                   </Pressable>
 
                   {step.content ? (
-                    <Text selectable style={styles.stepContent}>
+                    <Text selectable={selectableOnPlatform(isThinking)} {...androidTextProps} style={styles.stepContent}>
                       {step.content}
                     </Text>
                   ) : null}
@@ -419,6 +424,8 @@ export function ReasoningTrace({
                       language={step.codeSnippet.language}
                       filename={step.codeSnippet.filename}
                       tokens={tokens}
+                      maxLines={isAndroid ? 30 : 0}
+                      streaming={isThinking}
                       compact
                     />
                   )}

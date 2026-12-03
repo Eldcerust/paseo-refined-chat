@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { imageRpc } from "../shared/image-rpc";
 import { stripSelector } from "../shared/file-rpc";
+
+/** Max width/height requested from the daemon Go worker on Android to avoid bitmap OOMs. */
+const ANDROID_IMAGE_MAX_DIM = 720;
 
 /** What the daemon side could tell the client about one image file. */
 export interface ImageFile {
@@ -59,7 +63,12 @@ export function useImageFile(path: string | undefined, cwd: string | null): Imag
     }
     let cancelled = false;
     setFile(null);
-    load({ cwd: cwd ?? "", path })
+    load({
+      cwd: cwd ?? "",
+      path,
+      ...(Platform.OS === "android" ? { maxDimension: ANDROID_IMAGE_MAX_DIM } : {}),
+      ...(Platform.OS !== "web" ? { allowSvg: false } : {}),
+    })
       .then((result) => {
         if (cancelled) return;
         setFile({

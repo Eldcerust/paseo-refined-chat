@@ -6,9 +6,10 @@ import { surfaceProps } from "./view-props";
 import { glowing } from "./glow";
 import { radius } from "./theme-tokens";
 import type { ExtendedThemeTokens } from "./theme-tokens";
-import { renderTerminalOutput } from "./syntax-highlight";
+import { FoldedOutput } from "./folded-output";
+import { isAndroid } from "./android-compat";
 import { selectableSurface, unselectable } from "./selection";
-import { selectionCodeText, selectionSurface } from "./selection-actions";
+import { selectionSurface } from "./selection-actions";
 import type { NoticeCalloutData } from "../../shared/contracts";
 
 interface NoticeCalloutProps {
@@ -169,9 +170,12 @@ export function NoticeCallout({ data, tokens }: NoticeCalloutProps): React.React
 
       {asData ? (
         <View style={styles.dataBlock}>
-          <Text selectable {...selectionCodeText} style={styles.dataText}>
-            {renderTerminalOutput(message, tokens)}
-          </Text>
+          <FoldedOutput
+            text={message}
+            limit={isAndroid ? 25 : 0}
+            tokens={tokens}
+            textStyle={styles.dataText}
+          />
         </View>
       ) : null}
     </View>

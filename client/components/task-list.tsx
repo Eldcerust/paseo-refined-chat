@@ -9,6 +9,7 @@ import { Breathe } from "./breathe";
 import { PulseDot } from "./pulse-dot";
 import { radius } from "./theme-tokens";
 import { selectableSurface, unselectable } from "./selection";
+import { isAndroid } from "./android-compat";
 import { selectionSurface } from "./selection-actions";
 import type { ExtendedThemeTokens } from "./theme-tokens";
 import type { TaskListData, TaskItemData, TaskStatus } from "../../shared/contracts";
@@ -31,6 +32,10 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
   // Progress slides to its new value; a bar that snaps reads as a glitch.
   const progress = useRef(new Animated.Value(progressPercent)).current;
   useEffect(() => {
+    if (isAndroid) {
+      progress.setValue(progressPercent);
+      return;
+    }
     const animation = Animated.timing(progress, {
       toValue: progressPercent,
       duration: 320,
@@ -70,6 +75,10 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
   const railHeight = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const target = reachedIndex >= 0 ? (tickCentres[reachedIndex] ?? 0) : 0;
+    if (isAndroid) {
+      railHeight.setValue(target);
+      return;
+    }
     const animation = Animated.timing(railHeight, {
       toValue: target,
       duration: 420,

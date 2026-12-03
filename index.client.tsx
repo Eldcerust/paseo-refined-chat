@@ -33,6 +33,37 @@ import {
   LiveAssistantRenderer,
   extractErrorText,
 } from "./client/live-renderers";
+import { withErrorBoundary } from "./client/components/error-boundary";
+
+const SafeOutlinePanel = withErrorBoundary(ConversationOutlinePanel, "Conversation outline");
+const SafeFilePreviewPanel = withErrorBoundary(FilePreviewPanel, "File preview");
+const SafePlanPreviewPanel = withErrorBoundary(PlanPreviewPanel, "Plan preview");
+const SafeToolCallRenderer = withErrorBoundary(
+  LiveToolCallRenderer,
+  "Tool card",
+  (p) => `${p.item.data.name}${p.item.data.error ? `: ${p.item.data.error}` : ""}`,
+);
+const SafeReasoningRenderer = withErrorBoundary(
+  LiveReasoningRenderer,
+  "Reasoning trace",
+  (p) => p.item.data.text,
+);
+const SafeTodoRenderer = withErrorBoundary(LiveTodoRenderer, "Task list");
+const SafeUserMessageRenderer = withErrorBoundary(
+  LiveUserMessageRenderer,
+  "Prompt",
+  (p) => p.item.data.text,
+);
+const SafeAssistantRenderer = withErrorBoundary(
+  LiveAssistantRenderer,
+  "Assistant reply",
+  (p) => p.item.data.text,
+);
+const SafeNoticeRenderer = withErrorBoundary(
+  LiveNoticeRenderer,
+  "Notice",
+  (p) => p.item.data.message,
+);
 
 type JsonValue = boolean | null | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -47,7 +78,7 @@ function toJsonValue(value: unknown): JsonValue {
 
 export default function contribute(client: PluginClientContext) {
   const removeOutline = client.addAgentPanel({
-    id: OUTLINE_PANEL_ID, title: "Conversation outline", icon: "ListTree", locations: ["explorer"], Component: ConversationOutlinePanel,
+    id: OUTLINE_PANEL_ID, title: "Conversation outline", icon: "ListTree", locations: ["explorer"], Component: SafeOutlinePanel,
   });
   const removeOutlineCommand = client.addSlashCommand({
     name: "outline", description: "Browse prompts, plans, questions and errors", argumentHint: "", context: "agent",
@@ -163,11 +194,11 @@ export default function contribute(client: PluginClientContext) {
     title: "File preview",
     icon: "FileText",
     locations: ["explorer"],
-    Component: FilePreviewPanel,
+    Component: SafeFilePreviewPanel,
   });
   registerPanelOpener((id, options) => client.openPanel(id, options));
   const removePlanPanel = client.addWorkspacePanel({
-    id: PLAN_PANEL_ID, title: "Plan", icon: "ListChecks", locations: ["explorer"], Component: PlanPreviewPanel,
+    id: PLAN_PANEL_ID, title: "Plan", icon: "ListChecks", locations: ["explorer"], Component: SafePlanPreviewPanel,
   });
   registerPlanPanelOpener((id, options) => client.openPanel(id, options));
 
@@ -231,7 +262,7 @@ export default function contribute(client: PluginClientContext) {
       error: z.string().nullable().optional(),
       phase: z.string().optional(),
     }),
-    Component: LiveToolCallRenderer,
+    Component: SafeToolCallRenderer,
   });
 
   const addReasoningTransformer = () => client.addTimelineTransformer({
@@ -275,7 +306,7 @@ export default function contribute(client: PluginClientContext) {
       text: z.string(),
       phase: z.string().optional(),
     }),
-    Component: LiveReasoningRenderer,
+    Component: SafeReasoningRenderer,
   });
 
   const removeTodoTransformer = client.addTimelineTransformer({
@@ -306,7 +337,7 @@ export default function contribute(client: PluginClientContext) {
       items: z.array(z.record(z.string(), z.unknown())),
       phase: z.string().optional(),
     }),
-    Component: LiveTodoRenderer,
+    Component: SafeTodoRenderer,
   });
 
   const addUserTransformer = () => client.addTimelineTransformer({
@@ -375,7 +406,7 @@ export default function contribute(client: PluginClientContext) {
       images: z.array(z.string()).optional(),
       messageId: z.string().optional(),
     }),
-    Component: LiveUserMessageRenderer,
+    Component: SafeUserMessageRenderer,
   });
 
   // The assistant's reply. The preference is read inside `transform` so a
@@ -406,7 +437,7 @@ export default function contribute(client: PluginClientContext) {
     kind: "omp-assistant",
     version: 1,
     schema: z.object({ text: z.string(), phase: z.string().optional() }),
-    Component: LiveAssistantRenderer,
+    Component: SafeAssistantRenderer,
   });
 
   // Only `error` is intercepted here. Paseo 0.8 accepts transformers for
@@ -443,7 +474,7 @@ export default function contribute(client: PluginClientContext) {
       message: z.string(),
       fatal: z.boolean().optional(),
     }),
-    Component: LiveNoticeRenderer,
+    Component: SafeNoticeRenderer,
   });
 
   return () => {

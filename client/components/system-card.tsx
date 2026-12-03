@@ -8,6 +8,7 @@ import { Rotate } from "./motion";
 import { radius } from "./theme-tokens";
 import type { ExtendedThemeTokens } from "./theme-tokens";
 import { SyntaxHighlightBlock } from "./syntax-highlight";
+import { isAndroid } from "./android-compat";
 import { selectableSurface, unselectable } from "./selection";
 import { selectionSurface } from "./selection-actions";
 import type { SystemEnvelope, SystemEnvelopeKind } from "../system-envelope";
@@ -163,6 +164,7 @@ export function SystemCard({ envelope, tokens }: SystemCardProps): React.ReactEl
               code={envelope.body}
               language={kind === "json" ? "json" : "text"}
               tokens={tokens}
+              maxLines={isAndroid ? 30 : 0}
               compact
             />
           )}

@@ -20,6 +20,7 @@ import {
   MarkdownView,
 } from "./components/markdown/markdown-view";
 import { SyntaxHighlightBlock } from "./components/syntax-highlight";
+import { isAndroid } from "./components/android-compat";
 import { buildThemeTokens, radius, type ExtendedThemeTokens } from "./components/theme-tokens";
 import {
   lineSelector,
@@ -260,7 +261,7 @@ export function FilePreviewPanel({ theme }: PluginWorkspacePanelProps) {
         ) : null}
         <Text
           numberOfLines={1}
-          selectable
+          selectable={!isAndroid}
           style={{
             flex: 1,
             color: tokens.foreground,

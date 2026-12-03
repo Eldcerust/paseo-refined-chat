@@ -26,6 +26,10 @@ export const imageRpc = defineRpc({
   input: z.object({
     cwd: z.string(),
     path: z.string(),
+    /** Optional max width/height in pixels for mobile thumbnails (downscaled natively on the daemon). */
+    maxDimension: z.number().int().positive().max(4096).optional(),
+    /** Native React Native <Image> cannot decode SVG data URIs; clients pass false on iOS/Android. */
+    allowSvg: z.boolean().optional(),
   }),
   output: z.object({
     dataUri: z.string().nullable(),

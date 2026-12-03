@@ -62,7 +62,11 @@ export function monoFamily(monoFont: MonoFontPreference, custom: string): string
 
 /** The family a React Native style takes for the chosen interface font. */
 export const uiFontFamily = (uiFont: UiFontPreference): string =>
-  uiFont === "system" ? "System" : fontUi;
+  Platform.OS === "android"
+    ? "sans-serif"
+    : uiFont === "system"
+      ? "System"
+      : fontUi;
 
 /**
  * The same choice as a CSS stack, for the few elements built outside React.
@@ -258,10 +262,13 @@ export function buildThemeTokens(
     code: preferences.codeScale,
   };
 
+  const defaultMono = Platform.OS === "android" ? "monospace" : fontMono;
+  const defaultCode = Platform.OS === "android" ? "monospace" : preferences.codeFont === "plain" ? fontMono : fontCode;
+
   return {
     isDark,
-    fontMono: mono ?? fontMono,
-    fontCode: mono ?? (preferences.codeFont === "plain" ? fontMono : fontCode),
+    fontMono: mono ?? defaultMono,
+    fontCode: mono ?? defaultCode,
     fontUi: uiFontFamily(preferences.uiFont),
 
     scales,
@@ -319,7 +326,9 @@ export function buildThemeTokens(
       shadowOffset: { width: 0, height: 2 },
       shadowOpacity: isDark ? 0.12 : 0.08,
       shadowRadius: 5,
-      elevation: 1,
+      // On Android, elevation > 0 on translucent cards allocates extra shadow
+      // layers and degrades scrolling stability across long chat histories.
+      elevation: Platform.OS === "android" ? 0 : 1,
     },
 
     // GitHub Dark Dimmed / GitHub Light

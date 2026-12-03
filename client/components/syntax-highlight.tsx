@@ -49,6 +49,29 @@ interface SyntaxHighlightProps {
   highlightLine?: number;
   /** Where the marked row sits, in pixels from the top of the block, once it is laid out. */
   onHighlightPosition?: (y: number) => void;
+  /** True while the owning tool or reply is still streaming. */
+  streaming?: boolean;
+}
+
+/**
+ * Android bounds: mounting thousands of per-line Views and tens of thousands of
+ * nested <Text> spans inside a chat FlatList exhausts native memory and can
+ * crash Fabric/Spannable layout. Folded blocks stay richly highlighted; larger
+ * or streaming blocks drop to chunked plain monospace Text blocks on Android.
+ */
+const ANDROID_RICH_LINE_LIMIT = 80;
+const ANDROID_MAX_RICH_LINE_CHARS = 400;
+const ANDROID_PAGE_LINES = 160;
+const ANDROID_CHUNK_LINES = 40;
+const ANDROID_TERMINAL_RICH_LINES = 60;
+const ANDROID_TERMINAL_RICH_CHARS = 10_000;
+
+function chunkPlainLines(lines: readonly string[], size = ANDROID_CHUNK_LINES): string[] {
+  const chunks: string[] = [];
+  for (let i = 0; i < lines.length; i += size) {
+    chunks.push(lines.slice(i, i + size).join("\n"));
+  }
+  return chunks;
 }
 
 const STATIC_KEYWORDS: Record<string, true> = {
@@ -269,11 +292,7 @@ function renderWithInterpolation(
 
   // Each literal run is wrapped so its own token array keeps a stable key.
   const pushLiteral = (text: string, index: number) => {
-    parts.push(
-      <Text key={`l${index}`} selectable>
-        {renderPart(text)}
-      </Text>,
-    );
+    parts.push(<Text key={`l${index}`}>{renderPart(text)}</Text>);
   };
 
   while ((match = INTERPOLATION_RE.exec(line)) !== null) {
@@ -281,7 +300,7 @@ function renderWithInterpolation(
       pushLiteral(line.slice(lastIndex, match.index), lastIndex);
     }
     parts.push(
-      <Text key={`i${match.index}`} selectable style={{ color: tokens.accent }}>
+      <Text key={`i${match.index}`} style={{ color: tokens.accent }}>
         {match[0]}
       </Text>,
     );
@@ -314,32 +333,32 @@ function renderHtmlTokens(
 
     if (token.startsWith("<!--")) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.comment }}>
+        <Text key={key} style={{ color: tokens.syntax.comment }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith("<") || token === ">" || token === "/>") {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.keyword, fontWeight: "600" }}>
+        <Text key={key} style={{ color: tokens.syntax.keyword, fontWeight: "600" }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith('"') || token.startsWith("'")) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.string }}>
+        <Text key={key} style={{ color: tokens.syntax.string }}>
           {token}
         </Text>,
       );
     } else if (token === "=") {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.foregroundMuted }}>
+        <Text key={key} style={{ color: tokens.foregroundMuted }}>
           {token}
         </Text>,
       );
     } else {
       // An attribute name, matched by its lookahead to `=`.
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.property }}>
+        <Text key={key} style={{ color: tokens.syntax.property }}>
           {token}
         </Text>,
       );
@@ -374,57 +393,57 @@ function renderCssTokens(
 
     if (token.startsWith("/*")) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.comment }}>
+        <Text key={key} style={{ color: tokens.syntax.comment }}>
           {token}
         </Text>,
       );
     } else if (token === ":") {
       inValue = true;
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.foregroundMuted }}>
+        <Text key={key} style={{ color: tokens.foregroundMuted }}>
           {token}
         </Text>,
       );
     } else if (token === ";" || token === "{" || token === "}") {
       inValue = false;
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.foregroundMuted }}>
+        <Text key={key} style={{ color: tokens.foregroundMuted }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith("#") && /^#[0-9a-fA-F]{3,8}$/.test(token)) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.number }}>
+        <Text key={key} style={{ color: tokens.syntax.number }}>
           {token}
         </Text>,
       );
     } else if (/^-?\d/.test(token)) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.number }}>
+        <Text key={key} style={{ color: tokens.syntax.number }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith('"') || token.startsWith("'")) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.string }}>
+        <Text key={key} style={{ color: tokens.syntax.string }}>
           {token}
         </Text>,
       );
     } else if (inValue) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.string }}>
+        <Text key={key} style={{ color: tokens.syntax.string }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith("@") || token.startsWith(".") || token.startsWith("#")) {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.keyword, fontWeight: "600" }}>
+        <Text key={key} style={{ color: tokens.syntax.keyword, fontWeight: "600" }}>
           {token}
         </Text>,
       );
     } else {
       parts.push(
-        <Text key={key} selectable style={{ color: tokens.syntax.property }}>
+        <Text key={key} style={{ color: tokens.syntax.property }}>
           {token}
         </Text>,
       );
@@ -450,11 +469,14 @@ export function SyntaxHighlightBlock({
   onRevealFile,
   highlightLine,
   onHighlightPosition,
+  streaming = false,
 }: SyntaxHighlightProps) {
+  const android = Platform.OS === "android";
   const [copied, setCopied] = useState(false);
   const { snapshot, openSelection, closeSelection } = useTextSelection(code);
   const [split, setSplit] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [androidCap, setAndroidCap] = useState(ANDROID_PAGE_LINES);
   useEffect(() => {
     if (!fullscreen || Platform.OS !== "web" || typeof document === "undefined") return;
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); setFullscreen(false); } };
@@ -484,7 +506,11 @@ export function SyntaxHighlightBlock({
   const lines = useMemo(() => code.trimEnd().split("\n"), [code]);
   // A long block shows its first lines and offers the rest. The copy button
   // above reads `code`, so it still copies everything.
-  const plan = useMemo(() => planFold(lines.length, maxLines, "head"), [lines.length, maxLines]);
+  const effectiveMaxLines = android && maxLines === 0 && lines.length > ANDROID_PAGE_LINES ? ANDROID_PAGE_LINES : maxLines;
+  const plan = useMemo(
+    () => planFold(lines.length, effectiveMaxLines, "head"),
+    [lines.length, effectiveMaxLines],
+  );
   const { folded, open, setOpen: setFoldOpen } = useFold(code, plan);
   // A diff is a diff whatever the label says, and everything below reads this
   // flag rather than the label.
@@ -492,12 +518,20 @@ export function SyntaxHighlightBlock({
     () => language === "diff" || looksLikeUnifiedDiff(lines),
     [language, lines],
   );
+  const activeLineCount = folded && plan ? plan.head : android ? Math.min(lines.length, androidCap) : lines.length;
+  const androidPlainMode =
+    android &&
+    (streaming ||
+      activeLineCount > ANDROID_RICH_LINE_LIMIT ||
+      lines.slice(0, activeLineCount).some((l) => l.length > ANDROID_MAX_RICH_LINE_CHARS));
   const diffNumbers = useMemo(
-    () =>
-      isDiff && !relativeDiff ? diffLineNumbers(lines) : undefined,
-    [isDiff, relativeDiff, lines],
+    () => (isDiff && !relativeDiff && !androidPlainMode ? diffLineNumbers(lines) : undefined),
+    [isDiff, relativeDiff, androidPlainMode, lines],
   );
-  const intraline = useMemo(() => (isDiff ? intralineRanges(lines) : undefined), [isDiff, lines]);
+  const intraline = useMemo(
+    () => (isDiff && !androidPlainMode ? intralineRanges(lines) : undefined),
+    [isDiff, androidPlainMode, lines],
+  );
   const codeLanguage = useMemo(
     () => dialectFor(isDiff, language, filename),
     [isDiff, language, filename],
@@ -508,20 +542,33 @@ export function SyntaxHighlightBlock({
     () => detectFileType(filename, language) === "generic",
     [filename, language],
   );
-  const lineDialects = useMemo(() => classifyLines(lines, codeLanguage), [lines, codeLanguage]);
+  const lineDialects = useMemo(
+    () => (androidPlainMode ? [] : classifyLines(lines, codeLanguage)),
+    [androidPlainMode, lines, codeLanguage],
+  );
+  const requestCode = useMemo(
+    () => (android ? lines.slice(0, Math.min(activeLineCount, ANDROID_RICH_LINE_LIMIT)).join("\n") : code),
+    [android, lines, activeLineCount, code],
+  );
   const diffBodyCode = useMemo(
-    () => (isDiff ? strippedDiffCode(lines) : undefined),
-    [isDiff, lines],
+    () =>
+      isDiff
+        ? strippedDiffCode(
+            android ? lines.slice(0, Math.min(activeLineCount, ANDROID_RICH_LINE_LIMIT)) : lines,
+          )
+        : undefined,
+    [isDiff, android, lines, activeLineCount],
   );
   // Grammar-accurate colours arrive from the daemon one round trip late, and
   // never for a language it has no grammar for. Until then, and after a failed
   // call, the rows below fall back to the tokeniser in this file.
   const highlightResult = useHighlightedLines({
-    code,
+    code: requestCode,
     language,
     filename,
     dark: tokens.isDark,
     diffBodyCode,
+    ...(android ? { maxLines: ANDROID_RICH_LINE_LIMIT, fast: true, skip: androidPlainMode } : {}),
   });
   const shikiLines = highlightResult?.lines;
   const diffBodyLines = highlightResult?.diffLines;
@@ -713,7 +760,12 @@ export function SyntaxHighlightBlock({
         ) : showLineNumbers && !(isDiff && relativeDiff) ? (
           <Text style={styles.lineNumber}>{startLine + idx}</Text>
         ) : null}
-        <Text selectable {...(fullscreen ? {} : longPressSelection(openSelection))} style={styles.lineContent}>
+        <Text
+          selectable={!(android && streaming)}
+          {...(android ? { textBreakStrategy: "simple" as const } : {})}
+          {...(fullscreen ? {} : longPressSelection(openSelection))}
+          style={styles.lineContent}
+        >
           {bodyLine
             ? renderDiffBodyLine(line, bodyLine, tokens, emphasis)
             : shikiLine && (!isDiff || isDiffChrome(line))
@@ -736,7 +788,43 @@ export function SyntaxHighlightBlock({
     );
   };
   const renderContent = (expanded: boolean) => {
-    const visibleLines = lines.slice(0, !expanded && folded && plan ? plan.head : lines.length);
+    const baseLimit = !expanded && folded && plan ? plan.head : lines.length;
+    const limit = android ? Math.min(baseLimit, expanded ? androidCap : Math.max(baseLimit, 0)) : baseLimit;
+    const visibleLines = lines.slice(0, android && (!folded || expanded) ? Math.min(limit, androidCap) : limit);
+
+    // On Android, render large or streaming code blocks as chunked plain Text
+    // blocks instead of thousands of per-line Views and nested Text spans.
+    if (
+      android &&
+      (streaming ||
+        visibleLines.length > ANDROID_RICH_LINE_LIMIT ||
+        visibleLines.some((l) => l.length > ANDROID_MAX_RICH_LINE_CHARS))
+    ) {
+      const moreCount = baseLimit - visibleLines.length;
+      return (
+        <>
+          {chunkPlainLines(visibleLines).map((chunk, chunkIdx) => (
+            <Text
+              key={`chunk-${chunkIdx}`}
+              selectable={!streaming}
+              textBreakStrategy="simple"
+              style={styles.lineContent}
+            >
+              {chunk}
+            </Text>
+          ))}
+          {moreCount > 0 ? (
+            <FoldBar
+              hidden={moreCount}
+              open={false}
+              tokens={tokens}
+              onPress={() => setAndroidCap((cap) => cap + ANDROID_PAGE_LINES)}
+            />
+          ) : null}
+        </>
+      );
+    }
+
     if (!split || !isDiff) return visibleLines.map((_, idx) => renderLine(idx));
     return sideBySideRows(visibleLines).map((row, idx) =>
       row.header !== undefined ? renderLine(row.header) : (
@@ -900,7 +988,7 @@ function shiftEmphasis(emphasis: LineEmphasis | undefined, by: number): LineEmph
     : undefined;
 }
 
-const EMPHASIS_STYLE = { borderRadius: 3 } as const;
+const EMPHASIS_STYLE = Platform.OS === "android" ? {} : ({ borderRadius: 3 } as const);
 
 function renderShikiLine(
   line: HighlightLine,
@@ -935,7 +1023,6 @@ function renderShikiLine(
   return pieces.map(({ token, text, marked }, idx) => (
     <Text
       key={idx}
-      selectable
       style={[
         {
           color: token.color ?? tokens.foreground,
@@ -960,7 +1047,6 @@ function renderDiffMarker(marker: string, tokens: ExtendedThemeTokens): React.Re
   if (marker !== "+" && marker !== "-") return marker;
   return (
     <Text
-      selectable
       style={{
         color: marker === "+" ? tokens.syntax.diffAddMarker : tokens.syntax.diffRemoveMarker,
         fontWeight: "600",
@@ -1002,11 +1088,7 @@ function renderSyntaxLine(
   if (isDiff) {
     // Hunk headers are metadata, not code.
     if (line.startsWith("@@")) {
-      return (
-        <Text selectable style={{ color: tokens.syntax.comment }}>
-          {line}
-        </Text>
-      );
+      return <Text style={{ color: tokens.syntax.comment }}>{line}</Text>;
     }
 
     // The body of a diff line is real code, so it gets the same tokens as
@@ -1076,9 +1158,7 @@ function renderDialectLine(
     return (
       <>
         {renderCodeTokens(line.slice(0, commentIndex), dialect, tokens)}
-        <Text selectable style={{ color: tokens.syntax.comment }}>
-          {line.slice(commentIndex)}
-        </Text>
+        <Text style={{ color: tokens.syntax.comment }}>{line.slice(commentIndex)}</Text>
       </>
     );
   }
@@ -1117,23 +1197,19 @@ function renderCodeTokens(
     const token = match[0];
     if (token.startsWith('"') || token.startsWith("'") || token.startsWith("`")) {
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.syntax.string }}>
+        <Text key={match.index} style={{ color: tokens.syntax.string }}>
           {token}
         </Text>,
       );
     } else if (keywords[token]) {
       parts.push(
-        <Text
-          key={match.index}
-          selectable
-          style={{ color: tokens.syntax.keyword, fontWeight: "600" }}
-        >
+        <Text key={match.index} style={{ color: tokens.syntax.keyword, fontWeight: "600" }}>
           {token}
         </Text>,
       );
     } else if (/^\d+$/.test(token)) {
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.syntax.number }}>
+        <Text key={match.index} style={{ color: tokens.syntax.number }}>
           {token}
         </Text>,
       );
@@ -1210,11 +1286,7 @@ const BASH_SUBCOMMANDS: Record<string, true> = {
 
 function renderBashTokens(line: string, tokens: ExtendedThemeTokens): React.ReactNode {
   if (line.startsWith("#")) {
-    return (
-      <Text selectable style={{ color: tokens.syntax.comment }}>
-        {line}
-      </Text>
-    );
+    return <Text style={{ color: tokens.syntax.comment }}>{line}</Text>;
   }
 
   let promptPrefix = "";
@@ -1259,42 +1331,38 @@ function renderBashTokens(line: string, tokens: ExtendedThemeTokens): React.Reac
     ) {
       isFirstWord = true;
       parts.push(
-        <Text
-          key={match.index}
-          selectable
-          style={{ color: tokens.syntax.keyword, fontWeight: "600" }}
-        >
+        <Text key={match.index} style={{ color: tokens.syntax.keyword, fontWeight: "600" }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith("-")) {
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.syntax.property }}>
+        <Text key={match.index} style={{ color: tokens.syntax.property }}>
           {token}
         </Text>,
       );
     } else if (token.startsWith('"') || token.startsWith("'")) {
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.syntax.string }}>
+        <Text key={match.index} style={{ color: tokens.syntax.string }}>
           {token}
         </Text>,
       );
     } else if (/^\d+$/.test(token)) {
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.syntax.number }}>
+        <Text key={match.index} style={{ color: tokens.syntax.number }}>
           {token}
         </Text>,
       );
     } else if (isFirstWord || BASH_COMMANDS[token]) {
       isFirstWord = false;
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.accent, fontWeight: "600" }}>
+        <Text key={match.index} style={{ color: tokens.accent, fontWeight: "600" }}>
           {token}
         </Text>,
       );
     } else if (BASH_SUBCOMMANDS[token]) {
       parts.push(
-        <Text key={match.index} selectable style={{ color: tokens.syntax.function }}>
+        <Text key={match.index} style={{ color: tokens.syntax.function }}>
           {token}
         </Text>,
       );
@@ -1311,9 +1379,7 @@ function renderBashTokens(line: string, tokens: ExtendedThemeTokens): React.Reac
   return (
     <>
       {promptPrefix ? (
-        <Text selectable style={{ color: tokens.foregroundSubtle, fontWeight: "600" }}>
-          {promptPrefix}
-        </Text>
+        <Text style={{ color: tokens.foregroundSubtle, fontWeight: "600" }}>{promptPrefix}</Text>
       ) : null}
       {parts}
     </>
@@ -1362,7 +1428,6 @@ function linkPaths(
     nodes.push(
       <Text
         key={`${key}-p${span.start}`}
-        selectable
         accessibilityRole="link"
         onPress={() => onPath(span.path, span.kind)}
         style={{ color, textDecorationLine: LINK_UNDERLINE }}
@@ -1383,10 +1448,13 @@ export function renderPlainOutput(
   color: string,
   onPath?: OpenOutputPath,
 ): React.ReactNode {
-  return text.split("\n").map((line, index, lines) => (
+  if (Platform.OS === "android" && text.length > ANDROID_TERMINAL_RICH_CHARS) return text;
+  const lines = text.split("\n");
+  if (Platform.OS === "android" && lines.length > ANDROID_TERMINAL_RICH_LINES) return text;
+  return lines.map((line, index, arr) => (
     <React.Fragment key={`plain-${index}`}>
       {linkPaths(line, `plain-${index}`, color, (segment) => segment, onPath)}
-      {index < lines.length - 1 ? "\n" : ""}
+      {index < arr.length - 1 ? "\n" : ""}
     </React.Fragment>
   ));
 }
@@ -1401,7 +1469,10 @@ export function renderTerminalOutput(
   tokens: ExtendedThemeTokens,
   onPath?: OpenOutputPath,
 ): React.ReactNode {
-  const lines = text.replace(/\s+$/, "").split("\n");
+  const trimmed = text.replace(/\s+$/, "");
+  if (Platform.OS === "android" && trimmed.length > ANDROID_TERMINAL_RICH_CHARS) return trimmed;
+  const lines = trimmed.split("\n");
+  if (Platform.OS === "android" && lines.length > ANDROID_TERMINAL_RICH_LINES) return trimmed;
 
   const withPaths = (
     line: string,
@@ -1422,7 +1493,7 @@ export function renderTerminalOutput(
             ? tokens.danger
             : tokens.warning;
       return (
-        <Text key={key} selectable style={{ color: tone }}>
+        <Text key={key} style={{ color: tone }}>
           {withPaths(line, key, tone, (segment) => segment)}
           {lineIdx < lines.length - 1 ? "\n" : ""}
         </Text>
@@ -1431,7 +1502,7 @@ export function renderTerminalOutput(
 
     if (line.startsWith("+")) {
       return (
-        <Text key={key} selectable style={{ color: tokens.syntax.diffAddMarker }}>
+        <Text key={key} style={{ color: tokens.syntax.diffAddMarker }}>
           {line}
           {lineIdx < lines.length - 1 ? "\n" : ""}
         </Text>
@@ -1439,7 +1510,7 @@ export function renderTerminalOutput(
     }
     if (line.startsWith("-") && !line.startsWith("--")) {
       return (
-        <Text key={key} selectable style={{ color: tokens.syntax.diffRemoveMarker }}>
+        <Text key={key} style={{ color: tokens.syntax.diffRemoveMarker }}>
           {line}
           {lineIdx < lines.length - 1 ? "\n" : ""}
         </Text>
@@ -1447,7 +1518,7 @@ export function renderTerminalOutput(
     }
 
     return (
-      <Text key={key} selectable style={{ color: tokens.foregroundMuted }}>
+      <Text key={key} style={{ color: tokens.foregroundMuted }}>
         {withPaths(line, key, tokens.syntax.property, (segment, segmentKey) =>
           colourOutputTokens(segment, segmentKey, tokens),
         )}
@@ -1493,7 +1564,7 @@ function colourOutputTokens(
     }
 
     parts.push(
-      <Text key={spanKey} selectable style={{ color }}>
+      <Text key={spanKey} style={{ color }}>
         {token}
       </Text>,
     );

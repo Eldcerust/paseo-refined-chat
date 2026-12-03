@@ -5,6 +5,7 @@ import { Glyph } from "./glyph";
 import { radius, withAlpha } from "./theme-tokens";
 import type { ExtendedThemeTokens } from "./theme-tokens";
 import { selectableSurface, unselectable } from "./selection";
+import { selectableWithLineLimit } from "./android-compat";
 import { selectionSurface, selectionCodeText } from "./selection-actions";
 import { renderTerminalOutput } from "./syntax-highlight";
 import { Breathe } from "./breathe";
@@ -208,7 +209,7 @@ function HubHeader({
           hub {op}
         </Text>
         {detail ? (
-          <Text selectable style={styles.headline} numberOfLines={1}>
+          <Text selectable={selectableWithLineLimit} style={styles.headline} numberOfLines={1}>
             {detail}
           </Text>
         ) : null}
@@ -405,7 +406,7 @@ function SendView({ data, text, tokens, styles }: HubViewProps<HubSendData>) {
             tone={receiptTone(receipt.outcome, tokens)}
             styles={styles}
           />
-          <Text selectable style={styles.rowLabel} numberOfLines={1}>
+          <Text selectable={selectableWithLineLimit} style={styles.rowLabel} numberOfLines={1}>
             {receipt.to}
           </Text>
           {receipt.error ? (
@@ -576,7 +577,7 @@ function PeersView({ data, text, tokens, styles }: HubViewProps<HubPeersData>) {
         <View key={peer.id} style={styles.stackRow}>
           <View style={styles.rowHead}>
             <Chip label={peer.status} tone={peerTone(peer.status, tokens)} styles={styles} />
-            <Text selectable style={styles.rowLabel} numberOfLines={1}>
+            <Text selectable={selectableWithLineLimit} style={styles.rowLabel} numberOfLines={1}>
               {peer.id}
             </Text>
             {peer.displayName && peer.displayName !== peer.id ? (
@@ -667,7 +668,7 @@ function JobsView({ data, text, tokens, styles }: HubViewProps<HubJobsData>) {
           {cancelled.map((row) => (
             <View key={row.id} style={styles.rowHead}>
               <Chip label={row.status} tone={jobTone(row.status, tokens)} styles={styles} />
-              <Text selectable style={styles.rowLabel} numberOfLines={1}>
+              <Text selectable={selectableWithLineLimit} style={styles.rowLabel} numberOfLines={1}>
                 {row.id}
               </Text>
               {row.message ? (
@@ -798,7 +799,7 @@ function JobRow({
     <View style={styles.stackRow}>
       <RunningJobHead running={running} styles={styles}>
         <Chip label={job.status} tone={jobTone(job.status, tokens)} styles={styles} />
-        <Text selectable style={styles.rowLabel} numberOfLines={1}>
+        <Text selectable={selectableWithLineLimit} style={styles.rowLabel} numberOfLines={1}>
           {job.id}
         </Text>
         <Text selectable style={styles.figure}>
@@ -813,7 +814,7 @@ function JobRow({
 
       {job.label ? (
         // A bash job's label is its whole command, sometimes an inline script.
-        <Text selectable style={styles.subtleBody} numberOfLines={2}>
+        <Text selectable={selectableWithLineLimit} style={styles.subtleBody} numberOfLines={2}>
           {job.label}
         </Text>
       ) : null}
@@ -848,7 +849,7 @@ function JobRow({
             </Text>
           ) : null}
           {schema.agentUrl ? (
-            <Text selectable style={styles.figure} numberOfLines={1}>
+            <Text selectable={selectableWithLineLimit} style={styles.figure} numberOfLines={1}>
               {schema.agentUrl}
             </Text>
           ) : null}
@@ -870,7 +871,7 @@ function AgentRow({
   return (
     <View style={styles.stackRow}>
       <View style={styles.rowHead}>
-        <Text selectable style={styles.rowLabel} numberOfLines={1}>
+        <Text selectable={selectableWithLineLimit} style={styles.rowLabel} numberOfLines={1}>
           {agent.id}
         </Text>
         {agent.parentId ? (
@@ -1031,7 +1032,7 @@ function DaemonRow({
     <View style={styles.stackRow}>
       <View style={styles.rowHead}>
         <Chip label={row.state} tone={daemonTone(row.state, tokens)} styles={styles} />
-        <Text selectable style={styles.rowLabel} numberOfLines={1}>
+        <Text selectable={selectableWithLineLimit} style={styles.rowLabel} numberOfLines={1}>
           {row.name}
         </Text>
         {typeof row.pid === "number" ? (

@@ -5,6 +5,7 @@ import { radius } from "./theme-tokens";
 import type { ExtendedThemeTokens } from "./theme-tokens";
 import { SyntaxHighlightBlock } from "./syntax-highlight";
 import { FoldedOutput } from "./folded-output";
+import { selectableWithLineLimit } from "./android-compat";
 import { unselectable } from "./selection";
 import { openLink } from "./open-link";
 import { LINK_UNDERLINE, plainLinkProps } from "./markdown/link-style";
@@ -134,13 +135,14 @@ export function GitHubBody({
           tokens={tokens}
           maxLines={codeMaxLines}
           showLineNumbers
+          streaming={running}
           compact
         />
       ) : null}
 
       {data.rows?.map((row) => (
         <View key={`${row.label}:${row.value}`} style={styles.row}>
-          <Text selectable style={styles.label} numberOfLines={1}>
+          <Text selectable={selectableWithLineLimit} style={styles.label} numberOfLines={1}>
             {row.label}
           </Text>
           <View style={styles.spacer} />
@@ -166,6 +168,7 @@ export function GitHubBody({
             limit={shellMaxLines}
             tokens={tokens}
             textStyle={styles.terminalText}
+            streaming={running}
           />
         </View>
       ) : null}

@@ -18,6 +18,7 @@ import { RunDuration } from "./duration";
 import { formatMessageTime } from "./message-time";
 import { SyntaxHighlightBlock, renderPlainOutput } from "./syntax-highlight";
 import { FoldedOutput } from "./folded-output";
+import { isAndroid, selectableOnPlatform, selectableWithLineLimit } from "./android-compat";
 import type { PathKind } from "./markdown/file-path";
 import { FileTypeLogo } from "./file-type-logo";
 import { ImagePreview } from "./image-preview";
@@ -188,9 +189,10 @@ export function ToolCallout({
       ? finishedAt - startedAt
       : undefined);
   // A running call is still printing, so folding it would move the page under
-  // the reader as it grows.
-  const shellLimit = isRunning ? 0 : shellMaxLines;
-  const codeLimit = isRunning ? 0 : codeMaxLines;
+  // the reader as it grows. On Android, keep a safe cap while running so a
+  // runaway build or test stream cannot mount thousands of native rows at once.
+  const shellLimit = isRunning ? (isAndroid ? (shellMaxLines > 0 ? shellMaxLines : 30) : 0) : shellMaxLines;
+  const codeLimit = isRunning ? (isAndroid ? (codeMaxLines > 0 ? codeMaxLines : 30) : 0) : codeMaxLines;
 
   // A user who pressed the card owns its state from then on; auto-collapse
   // only ever folds a card nobody has touched.
@@ -805,6 +807,7 @@ export function ToolCallout({
                   tokens={tokens}
                   textStyle={styles.terminalOutput}
                   onPath={onRevealPath}
+                  streaming={isRunning}
                 />
               )}
               {data.shell?.stderr && (
@@ -814,6 +817,7 @@ export function ToolCallout({
                   tokens={tokens}
                   textStyle={[styles.terminalOutput, { color: tokens.danger }]}
                   render={(run) => renderPlainOutput(run, tokens.danger, onRevealPath)}
+                  streaming={isRunning}
                 />
               )}
               {data.output && !data.shell?.stdout && (
@@ -823,6 +827,7 @@ export function ToolCallout({
                   tokens={tokens}
                   textStyle={styles.terminalOutput}
                   onPath={onRevealPath}
+                  streaming={isRunning}
                 />
               )}
               {!data.shell?.stdout && !data.shell?.stderr && !data.output && (
@@ -871,7 +876,7 @@ export function ToolCallout({
                 ) : null}
               </View>
 
-              <Text selectable style={styles.thinkingText}>
+              <Text selectable={selectableOnPlatform(isRunning)} style={styles.thinkingText}>
                 {data.thinking?.text ||
                   data.code ||
                   data.output ||
@@ -945,6 +950,7 @@ export function ToolCallout({
                   language="json"
                   tokens={tokens}
                   maxLines={codeLimit}
+                  streaming={isRunning}
                   compact
                 />
               </View>
@@ -963,6 +969,7 @@ export function ToolCallout({
                     language={typeof data.mcp.result === "string" ? "typescript" : "json"}
                     tokens={tokens}
                     maxLines={codeLimit}
+                    streaming={isRunning}
                     compact
                   />
                 </View>
@@ -1000,6 +1007,7 @@ export function ToolCallout({
                 startLine={data.startLine}
                 maxLines={codeLimit}
                 onRevealFile={revealFile}
+                streaming={isRunning}
                 compact
               />
             ))}
@@ -1033,6 +1041,7 @@ export function ToolCallout({
               maxLines={codeLimit}
               showLineNumbers
               onRevealFile={revealFile}
+              streaming={isRunning}
               compact
             />
           )}
@@ -1071,6 +1080,7 @@ export function ToolCallout({
                         tokens={tokens}
                         textStyle={styles.evalOutputText}
                         onPath={onRevealPath}
+                        streaming={isRunning}
                       />
                     </View>
                   ) : null}
@@ -1306,7 +1316,7 @@ function SubagentBatch({
     <View style={styles.batch}>
       <View style={styles.head}>
         <Glyph name="Bot" size={13} color={tokens.accent} />
-        <Text selectable style={styles.headline} numberOfLines={1}>
+        <Text selectable={selectableWithLineLimit} style={styles.headline} numberOfLines={1}>
           {headline}
         </Text>
         {only ? <SubagentChips agent={only} tokens={tokens} styles={styles} /> : null}
@@ -1324,7 +1334,11 @@ function SubagentBatch({
             </Rotate>
             <Text style={styles.contextLabel}>shared context</Text>
           </Pressable>
-          <Text selectable style={styles.contextBody} numberOfLines={contextOpen ? undefined : 2}>
+          <Text
+            selectable={contextOpen || selectableWithLineLimit}
+            style={styles.contextBody}
+            numberOfLines={contextOpen ? undefined : 2}
+          >
             {batch.context}
           </Text>
         </View>
@@ -1334,13 +1348,13 @@ function SubagentBatch({
         <View key={`${agent.name}-${index}`} style={styles.row}>
           {only ? null : (
             <View style={styles.rowHead}>
-              <Text selectable style={styles.name} numberOfLines={1}>
+              <Text selectable={selectableWithLineLimit} style={styles.name} numberOfLines={1}>
                 {agent.name}
               </Text>
               <SubagentChips agent={agent} tokens={tokens} styles={styles} />
             </View>
           )}
-          <Text selectable style={styles.brief} numberOfLines={2}>
+          <Text selectable={selectableWithLineLimit} style={styles.brief} numberOfLines={2}>
             {agent.task}
           </Text>
         </View>

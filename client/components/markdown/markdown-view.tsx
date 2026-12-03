@@ -1,5 +1,6 @@
 import { ColorPreview, ColorText } from "./color-preview";
 import { IOSSelectableProse, selectableProseMarkdown, isSelectableProseBlock } from "../ios-selectable-prose";
+import { androidTextProps, isAndroid, selectableOnPlatform, useThrottledValue } from "../android-compat";
 import React, { createContext, useContext, useMemo, useState } from "react";
 import { View, Text, Pressable, ScrollView, Platform, StyleSheet } from "react-native";
 import type { TextStyle, ViewStyle } from "react-native";
@@ -55,6 +56,8 @@ export interface MarkdownViewProps {
    * Set for a reply; a file preview marks lines and keeps the plugin's drawing.
    */
   nativeProse?: boolean;
+  /** True while the owning reply is still streaming chunks. */
+  streaming?: boolean;
 }
 
 type MdTableBlock = Extract<MdBlock, { kind: "table" }>;
@@ -232,6 +235,8 @@ interface RenderContext {
   codeMaxLines: number;
   /** iOS: a long-press on prose opens the Select dialog. Empty elsewhere. */
   longPress: { onLongPress?: () => void };
+  /** True while streaming; disables Android Text selection and color swatches during mutation. */
+  streaming: boolean;
 }
 
 /**
@@ -278,10 +283,12 @@ export function MarkdownView({
   anchor,
   onLinePosition,
   nativeProse = false,
+  streaming = false,
 }: MarkdownViewProps) {
+  const renderedText = useThrottledValue(text, streaming, 120);
   const { blocks, starts, slugs, lines } = useMemo(() => {
     const opened: number[] = [];
-    const parsed = parseMarkdown(text, opened);
+    const parsed = parseMarkdown(renderedText, opened);
     // One slug per block; only a heading has one.
     const titles = parsed.flatMap((block) =>
       block.kind === "heading" ? [inlineText(block.spans)] : [],
@@ -291,10 +298,10 @@ export function MarkdownView({
     return {
       blocks: parsed,
       starts: opened,
-      lines: text.replace(/\r\n?/g, "\n").split("\n"),
+      lines: renderedText.replace(/\r\n?/g, "\n").split("\n"),
       slugs: parsed.map((block) => (block.kind === "heading" ? named[next++]! : null)),
     };
-  }, [text]);
+  }, [renderedText]);
   // An anchor names a heading; otherwise the last block that opened on or
   // before the line holds it.
   let marked = -1;
@@ -314,8 +321,15 @@ export function MarkdownView({
   const { codeMaxLines } = useEnhancerPreferences();
   const { snapshot, openSelection, closeSelection } = useTextSelection(text);
   const context = useMemo<RenderContext>(
-    () => ({ styles, tokens, metrics, codeMaxLines, longPress: longPressSelection(openSelection) }),
-    [styles, tokens, metrics, codeMaxLines, openSelection],
+    () => ({
+      styles,
+      tokens,
+      metrics,
+      codeMaxLines,
+      longPress: longPressSelection(openSelection),
+      streaming,
+    }),
+    [styles, tokens, metrics, codeMaxLines, openSelection, streaming],
   );
 
   const markBlock = (node: React.ReactNode, at: number) => (
@@ -522,7 +536,7 @@ function MarkdownImage({
             style={{ maxWidth: "100%" }}
           >
             <Text
-              selectable
+              selectable={!isAndroid}
               numberOfLines={1}
               style={{
                 textAlign: "center",
@@ -649,18 +663,20 @@ function renderBlock(
   first: boolean,
   context: RenderContext,
 ): React.ReactNode {
-  const { styles, tokens, metrics } = context;
+  const { styles, tokens, metrics, streaming } = context;
+  const selectable = selectableOnPlatform(streaming);
+  const suppressColors = isAndroid && streaming;
 
   switch (block.kind) {
     case "heading": {
       const headingStyle = styles[HEADING_KEYS[block.level - 1] ?? "h4"];
       return (
         <View key={key} style={first ? styles.headingBlockFirst : styles.headingBlock}>
-          <Text selectable {...context.longPress} style={headingStyle}>
+          <Text selectable={selectable} {...androidTextProps} {...context.longPress} style={headingStyle}>
             {metrics.headingHash ? (
               <Text style={styles.headingHash}>{HASH_LABELS[block.level - 1] ?? "# "}</Text>
             ) : null}
-            {renderInline(block.spans, styles, key)}
+            {renderInline(block.spans, styles, key, "", suppressColors)}
           </Text>
           {metrics.headingRule && block.level <= 2 ? <View style={styles.headingRule} /> : null}
         </View>
@@ -670,7 +686,11 @@ function renderBlock(
     case "paragraph": {
       // A paragraph native selection cannot take (a link, a file path) keeps the
       // long-press that opens the Select dialog.
-      const original = <Text key={key} selectable {...context.longPress} style={styles.paragraph}>{renderInline(block.spans, styles, key)}</Text>;
+      const original = (
+        <Text key={key} selectable={selectable} {...androidTextProps} {...context.longPress} style={styles.paragraph}>
+          {renderInline(block.spans, styles, key, "", suppressColors)}
+        </Text>
+      );
       if (Platform.OS !== "ios") return original;
       const markdown = selectableProseMarkdown(block.spans);
       return markdown !== null ? <IOSSelectableProse key={key} markdown={markdown} textStyle={styles.paragraph}
@@ -693,8 +713,8 @@ function renderBlock(
       return (
         <View key={key} style={styles.quote}>
           {block.paragraphs.map((spans, index) => (
-            <Text key={`${key}q${index}`} selectable {...context.longPress} style={styles.quoteText}>
-              {renderInline(spans, styles, `${key}q${index}`)}
+            <Text key={`${key}q${index}`} selectable={selectable} {...androidTextProps} {...context.longPress} style={styles.quoteText}>
+              {renderInline(spans, styles, `${key}q${index}`, "", suppressColors)}
             </Text>
           ))}
         </View>
@@ -712,6 +732,7 @@ function renderBlock(
             compact={metrics.codeCompact}
             showLineNumbers={metrics.codeLineNumbers}
             maxLines={context.codeMaxLines}
+            streaming={streaming}
           />
         </View>
       );
@@ -751,11 +772,12 @@ function renderItem(
   // item's first character instead of under its marker.
   const body = (
     <Text
-      selectable
+      selectable={selectableOnPlatform(context.streaming)}
+      {...androidTextProps}
       {...context.longPress}
       style={item.checked === true ? styles.itemTextDone : styles.itemText}
     >
-      {renderInline(item.spans, styles, key)}
+      {renderInline(item.spans, styles, key, "", isAndroid && context.streaming)}
     </Text>
   );
 
@@ -801,8 +823,10 @@ function renderItem(
  * the card: clipping would hide the cell that carries the answer.
  */
 function renderTable(block: MdTableBlock, key: string, context: RenderContext): React.ReactNode {
-  const { styles, metrics } = context;
+  const { styles, metrics, streaming } = context;
   const widths = columnWidths(block, metrics);
+  const selectable = selectableOnPlatform(streaming);
+  const suppressColors = isAndroid && streaming;
 
   return (
     <ScrollView
@@ -819,7 +843,8 @@ function renderTable(block: MdTableBlock, key: string, context: RenderContext): 
             return (
               <Text
                 key={cellKey}
-                selectable
+                selectable={selectable}
+                {...androidTextProps}
                 {...context.longPress}
                 style={[
                   styles.tableHeaderCell,
@@ -827,7 +852,7 @@ function renderTable(block: MdTableBlock, key: string, context: RenderContext): 
                   { width: widths[column] ?? metrics.columnMin },
                 ]}
               >
-                {renderInline(cell, styles, cellKey)}
+                {renderInline(cell, styles, cellKey, "", suppressColors)}
               </Text>
             );
           })}
@@ -839,7 +864,8 @@ function renderTable(block: MdTableBlock, key: string, context: RenderContext): 
               return (
                 <Text
                   key={cellKey}
-                  selectable
+                  selectable={selectable}
+                  {...androidTextProps}
                   {...context.longPress}
                   style={[
                     styles.tableCell,
@@ -847,7 +873,7 @@ function renderTable(block: MdTableBlock, key: string, context: RenderContext): 
                     { width: widths[column] ?? metrics.columnMin },
                   ]}
                 >
-                  {renderInline(cell, styles, cellKey)}
+                  {renderInline(cell, styles, cellKey, "", suppressColors)}
                 </Text>
               );
             })}
@@ -885,14 +911,13 @@ function CodeSpan({ text, style, prefix = "", suppressColors = false }: { text: 
   const kind = reveal ? pathKind(text) : null;
   if (!reveal || !kind) {
     return (
-      <Text selectable style={style}>
+      <Text style={style}>
         {suppressColors ? text : <ColorText text={text} prefix={prefix} />}
       </Text>
     );
   }
   return (
     <Text
-      selectable
       accessibilityRole="link"
       onPress={() => reveal(text, kind)}
       style={style}
@@ -922,26 +947,26 @@ function renderInline(
         return <CodeSpan key={key} text={span.text} style={styles.codeSpan} prefix={before} suppressColors={suppressColors} />;
       case "strong":
         return (
-          <Text key={key} selectable style={styles.strong}>
+          <Text key={key} style={styles.strong}>
             {renderInline(span.spans, styles, key, before, suppressColors)}
           </Text>
         );
       case "emphasis":
         return (
-          <Text key={key} selectable style={styles.emphasis}>
+          <Text key={key} style={styles.emphasis}>
             {renderInline(span.spans, styles, key, before, suppressColors)}
           </Text>
         );
       case "strike":
         return (
-          <Text key={key} selectable style={styles.strike}>
+          <Text key={key} style={styles.strike}>
             {renderInline(span.spans, styles, key, before, suppressColors)}
           </Text>
         );
       case "mark":
         if (!styles.mark) return ["==", ...renderInline(span.spans, styles, key, before, suppressColors), "=="];
         return (
-          <Text key={key} selectable style={styles.mark}>
+          <Text key={key} style={styles.mark}>
             {renderInline(span.spans, styles, key, before, suppressColors)}
           </Text>
         );
@@ -981,7 +1006,6 @@ function MarkdownLink({
   // text out of the paragraph's selection range.
   return (
     <Text
-      selectable
       accessibilityRole="link"
       // No `href`: React Native Web would render a real anchor and the
       // click would navigate the app window itself. The press handler
@@ -1271,7 +1295,7 @@ function buildStyles(
       // A highlighter wash, not the accent: a mark is the author's emphasis,
       // and the accent already means "action".
       backgroundColor: tokens.markBackground,
-      borderRadius: radius.chip,
+      ...(isAndroid ? {} : { borderRadius: radius.chip }),
       color: tokens.foreground,
     },
     codeSpan: {
@@ -1280,8 +1304,7 @@ function buildStyles(
       // A neutral tint, not the accent: inline code is not a link and must not
       // borrow the one colour that means "action" everywhere else in the card.
       backgroundColor: withAlpha(tokens.foreground, tokens.isDark ? 0.12 : 0.07),
-      borderRadius: radius.chip,
-      paddingHorizontal: CODE_CHIP_PADDING,
+      ...(isAndroid ? {} : { borderRadius: radius.chip, paddingHorizontal: CODE_CHIP_PADDING }),
       color: tokens.foreground,
     },
     link: {
