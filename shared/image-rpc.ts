@@ -30,6 +30,7 @@ export const imageRpc = defineRpc({
     maxDimension: z.number().int().positive().max(4096).optional(),
     /** Native React Native <Image> cannot decode SVG data URIs; clients pass false on iOS/Android. */
     allowSvg: z.boolean().optional(),
+    mimeType: z.string().optional(),
   }),
   output: z.object({
     dataUri: z.string().nullable(),

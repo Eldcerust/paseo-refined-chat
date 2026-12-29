@@ -5,19 +5,30 @@ The project is an independent MIT-licensed fork of Beautiful Chat.
 
 ## [Unreleased]
 
-### Fixed
-- Do not show HEX swatches for contextual PR/issue numbers or GitHub link labels, including numbers inside formatted text and inline code.
-
 ### Added
 - A prompt's clock now sits in the bottom-right corner of its bubble instead of in the "You" header, and every reply carries its time in the bottom-right corner of the column. The newest reply still carries Copy and Select beside it. Seconds are shown, as before.
 - A running tool card carries a live time indicator that ticks once a second, so a long shell command or MCP call says how long it has been going without opening anything. A finished card shows the same gap as a readable duration (`4s`, `1m 12s`, `1h 5m`) and the wall-clock time it ended, using the provider's own figure when one is reported and otherwise the time measured while the call ran.
 - A reasoning trace is timed too. While it streams, its header shows a live count; when it finishes, the title stays "Reasoning summary" and appends "· Elapsed 4.2s", and the right edge records the wall-clock time it ended. The start comes from the previous settled section (the prompt, a tool, or an earlier thought), so a card loaded from history or mounted after the thought finished still shows an elapsed time instead of no time at all.
 - On iOS, part of a reply, prompt or code block can be selected and copied. Text drawn by a plugin never starts a selection inside the Paseo timeline on iOS: a long-press on a word does nothing, so only the whole block could be copied. Paseo's own replies select because they are drawn by a native text view. In a reply, prose, headings, lists and quotes are now drawn by that same view (the `Markdown` export of `@getpaseo/plugin/client/ui`), so a selection starts in them and crosses paragraphs; they take Paseo's typography, not the plugin's. Code blocks, tables and pictures keep the plugin's drawing, and `==marks==` too when marks are on. Where the native view is not enough, a **Select** control sits beside Copy on the reply footer, the prompt bubble and the code block header, and a long-press on a table cell or a code line does the same. Either opens the text in a read-only field, where the iOS selection handles, Select All and Copy work. A reply, prompt or code block opens its own text. Android and web are unchanged: Android already selects the text, and web has the selection bar.
+- Render official Paseo UploadedImage attachments in enhanced prompt cards, including image-only prompts and Claude messages. Resolve image bytes through the daemon RPC for remote clients, retain filenames and viewer metadata, and show unavailable/oversized attachment placeholders. Older Codex prompts keep native-history recovery.
+- Raw/render toggle for HTML and HTM files in the side panel on desktop/web. Rendered HTML uses an opaque sandbox with inline scripts/styles and embedded resources; external subresources are blocked. Native clients retain source view.
+- PDF and Word document cards in the file side panel, with name, byte size and browser/desktop downloads. PDFs use the browser viewer inline or fullscreen; unsupported clients get an explicit fallback. Document transfers preserve project boundaries, reject network paths and cap files at 20 MB.
+- Route Codex sandbox artifact links to the existing file preview/file manager, including Windows drive paths and percent-encoded filenames. Preserve normal web links and existing file-access restrictions.
+- Recover image attachments for enhanced Codex prompts from local native session records, matching exact prompt text and timestamp within the owning agent session. Ambiguous matches are rejected. Reads are limited to the latest 64 MiB with bounded image caches.
+- Display prompt attachments as small expandable thumbnails below a separator and above token usage. The enlarged viewer shows decoded image byte size and dimensions from supported image headers.
 - HEX color swatches in rendered prose and inline code, with an enlarged preview, transparency checkerboard, RGB/HSL values and HEX copying. Native iOS selectable prose retains its existing renderer.
+
+### Fixed
+- Render image-only prompts through daemon attachment recovery and keep thumbnails free of filenames and diagnostic source labels; filenames remain available in the image viewer.
+- Recover official Paseo attachment metadata by exact message ID through daemon history when the client transformer omits images; this also works independently of the provider.
+- Keep tool names on one line and constrain long command/path titles to the remaining header width, preventing vertically wrapped tool labels in narrow cards.
+- Image viewer obtains intrinsic dimensions when metadata is missing, enabling zoom, pan, percentage, actual-size and fit controls for attached images too.
+- Do not show HEX swatches for contextual PR/issue numbers or GitHub link labels, including numbers inside formatted text and inline code.
 
 ## [0.6.1] - 2026-11-14
 
 ### Fixed
+- Render image-only prompts in enhanced cards even when attachment metadata must be recovered from daemon history. Omit empty text and diagnostic image-source labels.
 - Clean Git installations no longer need to resolve a direct type-only import from `@getpaseo/client`; history cursor types are inferred through the supported plugin SDK.
 
 ## [0.6.0] - 2026-11-14 (withdrawn: clean-install issue)

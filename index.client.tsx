@@ -345,23 +345,16 @@ export default function contribute(client: PluginClientContext) {
     query: { itemType: "user_message" },
     transform({ item }) {
       if (item.type !== "user_message") return undefined;
-      // The host strips images while mapping the stream item, so an enhanced
-      // bubble would silently swallow a pasted screenshot. The preference lets
-      // the reader trade the bubble for the host's image previews.
+      // Prefer host attachment metadata; older Codex histories can use native recovery.
       if (!getEnhancerPreferences().enhancedUserBubble) return undefined;
       if (yieldsToHost("user_message")) return undefined;
       const images = extractPromptImages(item);
       // Replacing the item drops whatever this renderer does not carry, so a
       // message with an attachment it cannot show is left to the host.
       if (images.hasUnrenderable) return undefined;
-      if (images.uris.length === 0 && (isHiddenCodexReply(item.messageId, item.text) || isHiddenPlanMessage(item.messageId, item.text))) return { items: [] };
-      // A prompt with no text is a pasted image and nothing else. The host
-      // withholds the image from the plugin, so there is nothing here to draw:
-      // an empty bubble would replace the screenshot with a blank. The host's
-      // own bubble still has the image. A prompt with text and an image cannot
-      // be told from a plain one, so it still loses the image; see the
-      // `enhancedUserBubble` preference.
-      if (item.text.trim() === "" && images.uris.length === 0) return undefined;
+      if (images.uris.length === 0 && images.files.length === 0 && (isHiddenCodexReply(item.messageId, item.text) || isHiddenPlanMessage(item.messageId, item.text))) return { items: [] };
+      // Identified image-only prompts can recover attachments through daemon history.
+      if (item.text.trim() === "" && images.uris.length === 0 && images.files.length === 0 && !item.messageId) return undefined;
       // `messageId` rides along so the renderer can carry the host's own
       // `data-history-row-id`, which is the id the chat outline scrolls to.
       // Replacing the item leaves the outline nothing to find otherwise.
@@ -374,6 +367,7 @@ export default function contribute(client: PluginClientContext) {
             data: toJsonValue({
               text: item.text,
               ...(images.uris.length > 0 ? { images: images.uris } : {}),
+              ...(images.files.length > 0 ? { imageFiles: images.files } : {}),
               ...(item.messageId ? { messageId: item.messageId } : {}),
             }),
           },
@@ -404,6 +398,7 @@ export default function contribute(client: PluginClientContext) {
     schema: z.object({
       text: z.string(),
       images: z.array(z.string()).optional(),
+      imageFiles: z.array(z.object({ id: z.string(), path: z.string(), fileName: z.string(), mimeType: z.string(), size: z.number().nonnegative() })).optional(),
       messageId: z.string().optional(),
     }),
     Component: SafeUserMessageRenderer,
